@@ -1,4 +1,4 @@
-import {ROLES,isMain,mainPreclearOptions} from './engine.js';
+import {ROLES,isMain,isMainDps,validateFormation,mainPreclearOptions} from './engine.js';
 import {CLASS_ASSETS} from './class-assets.js';
 const number=n=>new Intl.NumberFormat('ko-KR').format(n);
 let iconsPromise;
@@ -9,6 +9,8 @@ function loadIcons(){
   return iconsPromise;
 }
 export async function formationPng(roster,formation){
+  const errors=validateFormation(formation.forces,formation.hold,roster);
+  if(errors.length)throw new Error(errors.join('\n'));
   await document.fonts.ready;
   const icons=await loadIcons(),preclear=mainPreclearOptions(roster,formation.forces);
   const byId=new Map(roster.map(c=>[c.id,c]));
@@ -28,7 +30,7 @@ export async function formationPng(roster,formation){
   formation.forces.forEach((force,f)=>{
     const y=165+f*forceHeight,chars=force.map(id=>byId.get(id));box(40,y,1120,695,'#1b2431');
     text(`${String(f+1).padStart(2,'0')}  ${f+1}포스`,62,y+39,23,'#e7c18a',700);
-    text(`본캐 ${chars.filter(isMain).length}명  ·  총 전투력 ${number(chars.reduce((s,c)=>s+c.power,0))}`,650,y+38,16,'#acbbcf');
+    text(`본캐 ${chars.filter(isMain).length}명 (딜러 ${chars.filter(isMainDps).length}명)  ·  총 전투력 ${number(chars.reduce((s,c)=>s+c.power,0))}`,560,y+38,16,'#acbbcf');
     [0,1].forEach(p=>{
       const x=58+p*552;text(`${p+1}파티`,x+10,y+78,16,'#b8c5d8',600);
       chars.slice(p*5,p*5+5).forEach((c,i)=>{
@@ -52,7 +54,7 @@ export async function formationPng(roster,formation){
     formation.hold.forEach((id,i)=>{const c=byId.get(id),x=40+(i%3)*379,sy=y+46+Math.floor(i/3)*85;box(x,sy,362,74,'#1f2937');classIcon(c.job,x+12,sy+15,40);text(clip(`${c.nick} · ${c.kind}`,286,17,600),x+62,sy+29,17,'#dce5f0',600);text(clip(`${c.pilot} · ${c.job} · ${number(c.power)}`,286,13),x+62,sy+55,13,'#92a3bc');});
   }
   text('본캐 선투입: 현재 참여 목록 기준 · 앞선 포스에서 본캐가 보스에 참여했다면 제외 · 현재 포스의 본캐 제외',42,height-48,13,'#82bfc9');
-  text('자리별 역할 고정 · 5·10번 치유성 · 파일럿 중복 없음 · 포스별 본캐 최소 2명',42,height-24,13,'#70829c');
+  text('자리별 역할 고정 · 5·10번 치유성 · 파일럿 중복 없음 · 본캐 최소 2명 (딜러 본캐가 없으면 3명)',42,height-24,13,'#70829c');
   const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
   if(!blob)throw new Error('이미지를 생성하지 못했습니다.');return blob;
 }

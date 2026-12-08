@@ -18,15 +18,15 @@ test('roles remain attached to positions',()=>{assert.deepEqual(ROLES,[['3-3시'
 test('cross-force swaps validate both sides',()=>{const r=[...base(),...base(10)],f=buildFormation(r);const s=swapFormation(f,{force:0,slot:1},{force:1,slot:1},r);assert.equal(s.errors.length,0);valid(r,s.state);});
 test('extra healers may occupy general slots',()=>{const r=base().map((c,i)=>i===2?{...c,job:'치유성'}:c);const f=buildFormation(r);assert.equal(f.forces.length,1);valid(r,f);});
 // Independent exhaustive oracle for one force: enumerate each ten-member subset.
-function bruteOne(r){let yes=false;function choose(start,g){if(yes)return;if(g.length===10){yes=new Set(g.map(c=>c.pilot)).size===10&&g.filter(c=>c.job==='치유성').length>=2&&g.filter(c=>c.kind==='본캐').length>=2;return;}for(let i=start;i<=r.length-(10-g.length);i++)choose(i+1,[...g,r[i]]);}choose(0,[]);return yes;}
+function bruteOne(r){let yes=false;function choose(start,g){if(yes)return;if(g.length===10){yes=new Set(g.map(c=>c.pilot)).size===10&&g.filter(c=>c.job==='치유성').length>=2&&g.filter(c=>c.kind==='본캐').length>=2&&(g.filter(c=>c.kind==='본캐').length>=3||g.some(c=>c.kind==='본캐'&&['살성','권성','정령성','마도성','궁성'].includes(c.job)));return;}for(let i=start;i<=r.length-(10-g.length);i++)choose(i+1,[...g,r[i]]);}choose(0,[]);return yes;}
 let seed=7283;const rnd=()=>{seed=(1664525*seed+1013904223)>>>0;return seed/4294967296;};
-test('random small rosters agree with exhaustive feasibility oracle',()=>{for(let t=0;t<100;t++){const r=Array.from({length:10+Math.floor(rnd()*5)},(_,i)=>make(i,{pilot:`p${Math.floor(rnd()*16)}`,job:rnd()<.3?'치유성':'궁성',kind:rnd()<.35?'본캐':'부캐'}));const f=buildFormation(r);valid(r,f);assert.equal(f.forces.length>0,bruteOne(r),`case ${t}`);}});
+test('random small rosters agree with exhaustive feasibility oracle',()=>{for(let t=0;t<100;t++){const r=Array.from({length:10+Math.floor(rnd()*5)},(_,i)=>make(i,{pilot:`p${Math.floor(rnd()*16)}`,job:rnd()<.3?'치유성':rnd()<.5?'수호성':'궁성',kind:rnd()<.35?'본캐':'부캐'}));const f=buildFormation(r);valid(r,f);assert.equal(f.forces.length>0,bruteOne(r),`case ${t}`);}});
 test('random multi-force rosters always meet all hard constraints',()=>{for(let t=0;t<40;t++){const r=Array.from({length:20+Math.floor(rnd()*20)},(_,i)=>make(i,{pilot:`p${Math.floor(rnd()*25)}`,job:rnd()<.25?'치유성':rnd()<.2?'살성':'수호성',kind:rnd()<.3?'본캐':'부캐'}));const f=buildFormation(r,{maxNodes:10000});valid(r,f);assert.equal(f.forces.flat().length+f.hold.length,r.length);}});
 test('saved JSON round-trip preserves all roster and formation information',()=>{const r=[...base(),make(11)],f=buildFormation(r),copy=JSON.parse(JSON.stringify({roster:r,formation:f}));assert.deepEqual(copy.roster,r);valid(copy.roster,copy.formation);});
 test('100 characters can fill ten forces',()=>{const r=Array.from({length:10},(_,i)=>base(i*10)).flat(),f=buildFormation(r);valid(r,f);assert.equal(f.forces.length,10);});
 test('class diversity spreads all nine jobs when higher priorities tie',()=>{
   const jobs=['수호성','검성','권성','살성','궁성','정령성','마도성','호법성','치유성','치유성'];
-  const r=jobs.flatMap((job,i)=>[0,1].map(j=>make(i*2+j,{job,kind:i<2?'본캐':'부캐',power:10000}))),f=buildFormation(r);
+  const r=jobs.flatMap((job,i)=>[0,1].map(j=>make(i*2+j,{job,kind:i===0||i===2?'본캐':'부캐',power:10000}))),f=buildFormation(r);
   valid(r,f);assert.equal(f.forces.length,2);
   for(const force of f.forces)assert.equal(new Set(force.map(id=>r.find(c=>c.id===id).job)).size,9);
 });

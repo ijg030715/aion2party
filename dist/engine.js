@@ -3,6 +3,9 @@ export const ROLES=[['3-3시','12시'],['3-3시','1시'],['9-12시','3시'],['9-
 export const key = s=>String(s).normalize('NFKC').trim().toLocaleLowerCase('ko-KR');
 export const isMain = c=>c.kind==='본캐';
 export const isHeal = c=>c.job==='치유성';
+export const DPS_CLASSES=['살성','권성','정령성','마도성','궁성'];
+export const isMainDps = c=>isMain(c)&&DPS_CLASSES.includes(c.job);
+export const hasMainComposition = group=>group.filter(isMain).length>=2&&(group.some(isMainDps)||group.filter(isMain).length>=3);
 // A main's entry is spent only by its boss-force assignment, not by pre-boss help.
 // Derive this from the current order every time; never persist stale eligibility.
 export function mainPreclearOptions(roster,forces){
@@ -33,21 +36,23 @@ export function validateRoster(roster){
     if(names.has(key(c.nick)))errors.push(`닉네임 ‘${c.nick}’이 중복되었습니다. 같은 닉네임은 한 번만 참여할 수 있습니다.`);names.add(key(c.nick));
   }return [...new Set(errors)];
 }
-export function validateFormation(forces,hold,roster){
+export function validateFormation(forces,hold,roster,{allowLegacyMainComposition=false}={}){
   const errors=validateRoster(roster);if(errors.length)return errors;
   if(!Array.isArray(forces)||!Array.isArray(hold))return ['편성 형식이 올바르지 않습니다.'];
   const byId=new Map(roster.map(c=>[c.id,c])),seen=new Set();
   forces.forEach((f,fi)=>{
     if(!Array.isArray(f)||f.length!==10){errors.push(`${fi+1}포스는 5명씩 두 파티, 총 10명이어야 합니다.`);return;}
-    const pilots=new Set();let mains=0;
+    const pilots=new Set();let mains=0,mainDps=0;
     f.forEach((id,s)=>{
       const c=byId.get(id);if(!c){errors.push('목록에 없는 인원이 편성에 포함되었습니다.');return;}
       if(seen.has(id))errors.push(`‘${c.nick}’은 이미 다른 자리에 참여 중입니다.`);seen.add(id);
       if(pilots.has(key(c.pilot)))errors.push(`${fi+1}포스에 파일럿 ‘${c.pilot}’이 중복됩니다.`);pilots.add(key(c.pilot));
       if(isMain(c))mains++;
+      if(isMainDps(c))mainDps++;
       if((s===4||s===9)&&!isHeal(c))errors.push(`${fi+1}포스 ${s+1}번 자리는 치유성만 배치할 수 있습니다.`);
     });
     if(mains<2)errors.push(`${fi+1}포스의 본캐가 ${mains}명입니다. 최소 2명이 필요합니다.`);
+    else if(!allowLegacyMainComposition&&mainDps===0&&mains<3)errors.push(`${fi+1}포스에 본캐 딜러가 없습니다. 본캐 딜러(살성·권성·정령성·마도성·궁성)를 1명 이상 배치하거나 본캐를 최소 3명 배치해야 합니다.`);
   });
   hold.forEach(id=>{if(!byId.has(id)||seen.has(id))errors.push('보류 인원이 중복되었거나 올바르지 않습니다.');seen.add(id);});
   if(seen.size!==roster.length)errors.push('모든 인원은 포스 또는 보류에 한 번씩 포함되어야 합니다.');
@@ -83,8 +88,10 @@ function flowFill(roster,groups,used){
 export function forceUpperBound(roster){
   let bound=Math.min(Math.floor(roster.length/10),Math.floor(roster.filter(isMain).length/2),Math.floor(roster.filter(isHeal).length/2));
   const counts=pred=>{const map=new Map();roster.filter(pred).forEach(c=>map.set(key(c.pilot),(map.get(key(c.pilot))||0)+1));return [...map.values()];};
-  const all=counts(()=>true),heals=counts(isHeal),mains=counts(isMain);
-  while(bound>0&&[ [all,10],[heals,2],[mains,2] ].some(([ns,n])=>ns.reduce((s,x)=>s+Math.min(x,bound),0)<n*bound))bound--;
+  const all=counts(()=>true),heals=counts(isHeal),mains=counts(isMain),mainDps=counts(isMainDps);
+  const capacity=ns=>ns.reduce((s,x)=>s+Math.min(x,bound),0);
+  // Each force costs three mains, reduced to two when it has a main DPS.
+  while(bound>0&&([ [all,10],[heals,2] ].some(([ns,n])=>capacity(ns)<n*bound)||capacity(mains)<3*bound-Math.min(bound,capacity(mainDps))))bound--;
   return bound;
 }
 function arrange(group){
@@ -105,11 +112,12 @@ function objective(groups,roster){
   const seats=groups.map(arrange),tank=seats.reduce((s,g)=>s+tankRank(g[0]),0),assassin=seats.filter(g=>g[5].job!=='살성').length;
   const ranked=roster.filter(c=>!isMain(c)).sort((a,b)=>a.power-b.power);const powerPenalty=ranked.reduce((s,c,i)=>s+(assigned.has(c.id)?i:0),0);
   const duplicateClasses=groups.reduce((sum,g)=>sum+g.length-new Set(g.map(c=>c.job)).size,0);
-  return [mainHold,balance,tank,assassin,powerPenalty,duplicateClasses];
+  const withoutMainDps=groups.filter(g=>!g.some(isMainDps)).length;
+  return [mainHold,withoutMainDps,balance,tank,assassin,powerPenalty,duplicateClasses];
 }
 const better=(a,b)=>{for(let i=0;i<a.length;i++){if(a[i]!==b[i])return a[i]<b[i];}return false;};
 function improve(groups,roster){
-  let score=objective(groups,roster);const valid=g=>g.length===10&&new Set(g.map(c=>key(c.pilot))).size===10&&g.filter(isMain).length>=2&&g.filter(isHeal).length>=2;
+  let score=objective(groups,roster);const valid=g=>g.length===10&&new Set(g.map(c=>key(c.pilot))).size===10&&hasMainComposition(g)&&g.filter(isHeal).length>=2;
   for(let pass=0;pass<Math.min(100,roster.length*2);pass++){
     let changed=false;const taken=new Set(groups.flat().map(c=>c.id)),hold=roster.filter(c=>!taken.has(c.id));const all=[...groups,hold];
     outer:for(let a=0;a<groups.length;a++)for(let b=a+1;b<all.length;b++)for(let i=0;i<all[a].length;i++)for(let j=0;j<all[b].length;j++){
@@ -131,7 +139,10 @@ export function buildFormation(roster,{maxNodes=150000}={}){
       if(++nodes>maxNodes){limited=true;return null;}
       const remaining=roster.filter(c=>!used.has(c.id));let choice=null;
       for(let f=0;f<count;f++){
-        const g=groups[f],needHeal=Math.max(0,2-g.filter(isHeal).length),needMain=Math.max(0,2-g.filter(isMain).length);
+        const g=groups[f],mainCount=g.filter(isMain).length,needHeal=Math.max(0,2-g.filter(isHeal).length);
+        // Reserve at least two mains; two non-DPS mains require a third main.
+        // Starting with a two-main requirement keeps the DPS branch feasible.
+        const needMain=Math.max(0,(mainCount===2&&!g.some(isMainDps)?3:2)-mainCount);
         const available=remaining.filter(c=>!g.some(x=>key(x.pilot)===key(c.pilot)));
         if(new Set(available.map(c=>key(c.pilot))).size<10-g.length)return null;
         for(const [need,pred,type] of [[needHeal,isHeal,'heal'],[needMain,isMain,'main']])if(need){
@@ -143,7 +154,7 @@ export function buildFormation(roster,{maxNodes=150000}={}){
       const signature=groups.map(g=>g.map(c=>c.id).sort().join(',')).sort().join('|');if(memo.has(signature))return null;memo.add(signature);
       const {f,type}=choice;
       const frequency=c=>remaining.filter(x=>key(x.pilot)===key(c.pilot)).length;
-      const candidates=choice.candidates.sort((a,b)=>Number(isMain(b)&&isHeal(b))-Number(isMain(a)&&isHeal(a))||frequency(a)-frequency(b)||Number(isMain(b))-Number(isMain(a))||a.power-b.power);
+      const candidates=choice.candidates.sort((a,b)=>(type==='main'?Number(isMainDps(b))-Number(isMainDps(a)):0)||Number(isMain(b)&&isHeal(b))-Number(isMain(a)&&isHeal(a))||frequency(a)-frequency(b)||Number(isMain(b))-Number(isMain(a))||a.power-b.power);
       for(const c of candidates){groups[f].push(c);used.add(c.id);const found=search();if(found)return found;used.delete(c.id);groups[f].pop();if(limited)return null;}
       return null;
     }
